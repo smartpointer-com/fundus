@@ -190,6 +190,49 @@ def test_search_groups_by_parent():
     assert len(groups[0]["chunks"]) == 2
 
 
+def test_search_results_carry_each_field_once():
+    # Two chunks of one transcript, as Meili returns them: shared fields repeated on every
+    # hit, plus the _formatted copy that attributesToCrop adds.
+    shared = {
+        "parent_id": "A",
+        "source": "meetings",
+        "item_kind": "transcript",
+        "native_id": "not_1#transcript",
+        "title": "Weekly sync (transcript)",
+        "actors": ["Ada Example <ada@example.com>"],
+        "tags": ["granola"],
+        "path": None,
+        "url": "https://notes.example.com/d/1",
+    }
+    hits = {
+        "hits": [
+            {
+                **shared,
+                "id": "1",
+                "body": "Ada: first window",
+                "ts": 100,
+                "msg_ids": ["t1", "t2"],
+                "_rankingScore": 0.9,
+                "_formatted": {**shared, "body": "…first…", "msg_ids": ["t1", "t2"]},
+            },
+            {**shared, "id": "2", "body": "Ada: second window", "ts": 200, "msg_ids": ["t3"]},
+        ]
+    }
+    idx = FakeIndex(search_response=hits)
+    (group,) = MeiliSink(index="c", client=FakeClient(idx)).search("q")
+    assert group["chunks"] == [
+        {"body": "Ada: first window", "ts": 100, "msg_ids": ["t1", "t2"]},
+        {"body": "Ada: second window", "ts": 200, "msg_ids": ["t3"]},
+    ]
+    assert group["snippet"] == "…first…" and group["score"] == 0.9
+    assert group["actors"] == shared["actors"] and group["ref"] == "not_1#transcript"
+    assert "path" not in group and "msg_ids" not in group  # empty fields left out; ids per chunk
+    # Meili is asked for the result fields only, not the index bookkeeping.
+    fields = idx.last_params["attributesToRetrieve"]
+    assert "body" in fields and "msg_ids" in fields
+    assert not {"size", "mtime", "extract_sig", "ocr_used", "lang"} & set(fields)
+
+
 class FakeQueryEmbedder:
     def __init__(self):
         self.calls: list[str] = []

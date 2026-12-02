@@ -6,6 +6,26 @@ from typing import Any
 
 from fundus.embed.config import DEFAULT_EMBEDDER
 
+# What a search result needs from a stored document. The rest — change fingerprints,
+# extraction provenance, languages — is index bookkeeping, and every byte of a result
+# lands in a consumer's context window.
+RESULT_FIELDS = [
+    "id",
+    "parent_id",
+    "source",
+    "item_kind",
+    "native_id",
+    "title",
+    "body",
+    "ts",
+    "actors",
+    "tags",
+    "path",
+    "url",
+    "mime",
+    "msg_ids",
+]
+
 
 def hybrid_search_params(
     *,
@@ -17,6 +37,7 @@ def hybrid_search_params(
     params: dict[str, Any] = {
         "limit": limit,
         "hybrid": {"semanticRatio": semantic_ratio, "embedder": embedder},
+        "attributesToRetrieve": RESULT_FIELDS,
         "showRankingScore": True,  # surface a 0..1 relevance score per hit
         "attributesToCrop": ["body"],  # a snippet around the match instead of the whole chunk
         "cropLength": 40,
@@ -27,11 +48,24 @@ def hybrid_search_params(
     return params
 
 
+def _chunk(hit: dict[str, Any]) -> dict[str, Any]:
+    """The part of a hit that differs between chunks of one artifact: its text, its time,
+    and the messages it spans. Everything else is the same for every chunk and lives on
+    the group, once."""
+    chunk: dict[str, Any] = {"body": hit.get("body") or ""}
+    if hit.get("ts") is not None:
+        chunk["ts"] = hit["ts"]
+    if hit.get("msg_ids"):
+        chunk["msg_ids"] = hit["msg_ids"]
+    return chunk
+
+
 def group_by_parent(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """Collapse ranked chunk hits to parent artifacts, preserving rank order.
 
     Each group carries the fields needed to act on a result: a ``ref`` follow-up handle
-    (native id / path), timestamp, source/kind, score, and a matched-text ``snippet``.
+    (native id / path), timestamp, source/kind, score, and a matched-text ``snippet``; its
+    ``chunks`` carry the full matched text. Empty fields are left out.
     """
     grouped: dict[str, dict[str, Any]] = {}
     order: list[str] = []
@@ -50,7 +84,6 @@ def group_by_parent(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "actors": hit.get("actors"),
                 "tags": hit.get("tags"),
                 "mime": hit.get("mime"),
-                "msg_ids": hit.get("msg_ids"),
                 "score": hit.get("_rankingScore"),
                 "snippet": (hit.get("_formatted") or {}).get("body")
                 or (hit.get("body") or "")[:240],
@@ -58,8 +91,8 @@ def group_by_parent(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
             }
             order.append(pid)
         group = grouped[pid]
-        group["chunks"].append(hit)
+        group["chunks"].append(_chunk(hit))
         score = hit.get("_rankingScore")
         if score is not None and (group["score"] is None or score > group["score"]):
             group["score"] = score
-    return [grouped[p] for p in order]
+    return [{k: v for k, v in grouped[p].items() if v not in (None, [])} for p in order]

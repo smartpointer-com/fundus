@@ -45,7 +45,8 @@ original only when you need more than the hit shows:
   searches at most, never the same one twice; then answer from what you
   found.
 - For the current state of something, the newest hit (`ts`) wins.
-- A transcript hit's `msg_ids` are the start times of its utterances.
+- A chunk's `msg_ids` are the messages it spans; in a transcript, the start
+  times of its utterances.
   Unidentified remote speakers are "Them"; the attendees are in `actors`.
 
 ## `sources()`

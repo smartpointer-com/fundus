@@ -114,6 +114,26 @@ Route by the hit's `source` field:
 The copy does not track the repo: after updating fundus, re-copy the skill and
 re-apply your stanza.
 
+### Tune the copy for a small or local model
+
+The shipped skill cannot know your setup, so a model has to discover it one
+tool call at a time. Stating it in the copy removes those round trips:
+
+- **Name your sources.** List the `source` names and what each holds, so the
+  model filters without calling `sources` first.
+- **Give the exact call.** If your framework wraps MCP tools (a dispatcher
+  tool, a prefixed tool id), show the literal `search` call once.
+- **Say who opens what.** Map each hit kind to the tool that reads the
+  original — your mail reader for a Message-ID, your Granola tool for a note
+  id — in a small table.
+- **Route from the standing instructions.** If your framework has an
+  always-loaded instruction file, a line there that sends "source unknown"
+  and meeting questions to fundus, with the literal `search` call, lets the
+  model answer in two steps (search, then reply) without opening the skill.
+
+A search hit already carries the full matched text (`chunks[].body`); a copy
+that says so keeps the model from opening every original to read it.
+
 ## 4. Verify
 
 ```bash

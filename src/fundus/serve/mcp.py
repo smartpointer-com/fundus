@@ -134,8 +134,19 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
     @server.tool()
     def search(
         query: str,
-        limit: int = 20,
-        semantic_ratio: float = 0.5,
+        limit: Annotated[
+            int, Field(description="Maximum chunk hits. Start with 5: each hit carries full text.")
+        ] = 20,
+        semantic_ratio: Annotated[
+            float,
+            Field(
+                description=(
+                    "0 = keyword only, 1 = semantic only. Leave the default; pass 0 only when the "
+                    "query is just a name, exact term or ID (one or two words). Do not raise it: a "
+                    "higher value ranks exact-word matches lower."
+                )
+            ),
+        ] = 0.5,
         source: Annotated[
             str | None,
             Field(
@@ -173,7 +184,9 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
     ) -> list[dict[str, Any]]:
         """Search the indexed corpus (email, chat, documents, meeting notes and transcripts).
         Returns matching artifacts grouped by parent and ranked by hybrid keyword+semantic
-        relevance; each carries a ref (and a path or url) to open.
+        relevance. Each hit carries the full matched text in `chunks[].body` — answer from it —
+        plus a ref (and a path or url) to open the original. One call usually answers; if it
+        misses, change the query words instead of repeating it.
         To narrow results, PREFER the typed source/item_kind/since/until parameters; use `filters`
         only for advanced expressions."""
         return search_tool(

@@ -78,7 +78,7 @@ def search_tool(
     query: str,
     *,
     limit: int = 20,
-    semantic_ratio: float = 0.5,
+    semantic_ratio: float | None = None,
     source: str | None = None,
     item_kind: str | None = None,
     since: TimeArg | None = None,
@@ -174,15 +174,15 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
             int, Field(description="Maximum chunk hits. Start with 5: each hit carries full text.")
         ] = 20,
         semantic_ratio: Annotated[
-            float,
+            float | None,
             Field(
                 description=(
-                    "0 = keyword only, 1 = semantic only. Leave the default; pass 0 only when the "
-                    "query is just a name, exact term or ID (one or two words). Do not raise it: a "
+                    "0 = keyword only, 1 = semantic only. Leave it out: a one- or two-word query "
+                    "already leans on exact matches, a longer one blends both. Do not raise it: a "
                     "higher value ranks exact-word matches lower."
                 )
             ),
-        ] = 0.5,
+        ] = None,
         source: Annotated[
             str | None,
             Field(

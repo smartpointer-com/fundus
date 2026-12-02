@@ -22,9 +22,9 @@ Start with `search(query, limit=5)`: one call usually answers.
   and the user's own notes) or `transcript` (what was said).
 - `since` / `until`: Unix seconds or an ISO date (`2025-01-01`); a bare
   `until` date includes that day.
-- `semantic_ratio`: leave the default. Pass 0 only when the query is just a
-  name, exact term or ID (one or two words). Never raise it: a higher value
-  ranks exact-word matches lower.
+- `semantic_ratio`: leave it out: a one- or two-word query (a name, a term)
+  already leans on exact matches. Pass 0 for keyword only; never raise it:
+  a higher value ranks exact-word matches lower.
 - `filters`: a raw Meilisearch filter, ANDed with the above, for anything
   else: `tags = "attachment" AND ts > 1735689600`, `field IN ["a","b"]`;
   never `field:value`. Fields: `source`, `item_kind`, `ts`, `actors`,

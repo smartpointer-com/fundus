@@ -114,7 +114,10 @@ def _invoke(
 def query(
     text: str,
     limit: int = typer.Option(10, help="Maximum results."),
-    semantic_ratio: float = typer.Option(0.5, help="0=keyword, 1=semantic."),
+    semantic_ratio: float | None = typer.Option(
+        None,
+        help="0=keyword, 1=semantic. Default: 0.3 for a one- or two-word query, else 0.5.",
+    ),
     filters: str | None = typer.Option(None, help="Meilisearch filter expression."),
     json_out: bool = typer.Option(False, "--json", "-j", help="Emit JSON."),
     url: str | None = UrlOpt,

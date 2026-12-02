@@ -11,7 +11,7 @@ import meilisearch
 from fundus.embed.client import EmbeddingClient
 from fundus.embed.config import DEFAULT_EMBEDDER
 from fundus.index.base import IndexSettings
-from fundus.index.query import group_by_parent, hybrid_search_params
+from fundus.index.query import default_semantic_ratio, group_by_parent, hybrid_search_params
 from fundus.index.settings import build_index_settings
 from fundus.models import FileStat, IndexDocument, ManifestEntry
 
@@ -158,10 +158,14 @@ class MeiliSink:
         self,
         query: str,
         *,
-        semantic_ratio: float = 0.5,
+        semantic_ratio: float | None = None,
         filters: str | None = None,
         limit: int = 20,
     ) -> list[dict[str, Any]]:
+        """Hybrid search grouped by artifact. ``semantic_ratio`` None picks the blend from the
+        query's length (see ``default_semantic_ratio``)."""
+        if semantic_ratio is None:
+            semantic_ratio = default_semantic_ratio(query)
         params = hybrid_search_params(
             semantic_ratio=semantic_ratio,
             filters=filters,

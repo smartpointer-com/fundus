@@ -27,9 +27,26 @@ RESULT_FIELDS = [
 ]
 
 
+# The keyword/semantic blend when the caller doesn't choose one. Hybrid ranking compares a
+# keyword score with a vector-similarity score; for a one- or two-word query (a name, a
+# term) an exact match's keyword score is modest while loosely related text scores well on
+# meaning, so at an even blend the document that actually contains the word can drop out
+# of the first page. Short queries therefore lean toward keywords; longer, descriptive ones
+# keep the even blend, where meaning carries the recall.
+DEFAULT_SEMANTIC_RATIO = 0.5
+SHORT_QUERY_SEMANTIC_RATIO = 0.3
+SHORT_QUERY_MAX_WORDS = 2
+
+
+def default_semantic_ratio(query: str) -> float:
+    """The blend for ``query`` when none is given: keyword-leaning for a short query."""
+    short = len(query.split()) <= SHORT_QUERY_MAX_WORDS
+    return SHORT_QUERY_SEMANTIC_RATIO if short else DEFAULT_SEMANTIC_RATIO
+
+
 def hybrid_search_params(
     *,
-    semantic_ratio: float = 0.5,
+    semantic_ratio: float = DEFAULT_SEMANTIC_RATIO,
     filters: str | None = None,
     limit: int = 20,
     embedder: str = DEFAULT_EMBEDDER,

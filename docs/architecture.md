@@ -125,7 +125,11 @@ vectors already in the index, making a re-run that changes little nearly free.
 `fundus query` / `fundus serve` build a **hybrid** Meilisearch query
 (`semanticRatio` blending keyword + vector) with filters on `source`, `ts`,
 `actors`, `tags`, etc., then **group hits by `parent_id`** so the consumer gets
-artifacts rather than chunk fragments. Each result carries what's needed to act on
+artifacts rather than chunk fragments. Unless the caller sets the blend, a one-
+or two-word query leans on keywords (0.3) and a longer one blends evenly (0.5):
+for a bare name, an exact match's keyword score is modest, and at an even blend
+loosely related text can push the document that contains the name off the
+first page. Each result carries what's needed to act on
 it — a follow-up `ref` (email Message-ID / file path / chat JID / Granola note id,
 plus a `url` for remote artifacts), timestamp,
 source/kind, relevance score, and a matched snippet; `query` adds `--json` and

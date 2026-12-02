@@ -293,3 +293,19 @@ def test_search_groups_carry_the_url():
     hits = {"hits": [{"id": "1", "parent_id": "A", "url": "https://notes.example.com/d/1"}]}
     sink = MeiliSink(index="c", client=FakeClient(FakeIndex(search_response=hits)))
     assert sink.search("q")[0]["url"] == "https://notes.example.com/d/1"
+
+
+def test_search_blend_defaults_by_query_length():
+    idx = FakeIndex(search_response={"hits": []})
+    sink = MeiliSink(index="c", client=FakeClient(idx))
+    ratio = lambda: idx.last_params["hybrid"]["semanticRatio"]  # noqa: E731
+    sink.search("Acme")
+    assert ratio() == 0.3  # a bare name leans on keywords
+    sink.search("Ada Example")
+    assert ratio() == 0.3
+    sink.search("what did we decide about pricing")
+    assert ratio() == 0.5  # descriptive queries blend evenly
+    sink.search("Acme", semantic_ratio=0.8)
+    assert ratio() == 0.8  # an explicit choice always wins
+    sink.search("Acme", semantic_ratio=0.0)
+    assert ratio() == 0.0

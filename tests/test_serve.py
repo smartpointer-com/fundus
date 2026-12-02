@@ -66,6 +66,12 @@ def test_search_tool_rewrites_bad_filter_into_guidance():
         search_tool(BadSink(), "q", filters="source:mail")
 
 
+def test_search_tool_leaves_the_blend_to_the_sink_by_default():
+    sink = FakeSink()
+    search_tool(sink, "Acme")
+    assert sink.called_with["semantic_ratio"] is None  # the sink picks it from the query
+
+
 def test_search_tool_takes_iso_dates_for_since_and_until():
     from datetime import UTC, datetime
 

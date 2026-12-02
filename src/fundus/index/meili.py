@@ -96,38 +96,63 @@ class MeiliSink:
     def delete_missing(self, source: str, live_parent_ids: set[str]) -> int:
         return self.delete_parents(self._indexed_parent_ids(source) - live_parent_ids)
 
-    def indexed_manifest(self, source: str) -> dict[str, ManifestEntry]:
-        """The indexed file manifest for a source: ``native_id -> (stat, extract_sig, ocr_used)``.
+    def delete_orphans(self, docs: Sequence[IndexDocument]) -> int:
+        """Delete the chunks indexed under the parents of ``docs`` whose ids ``docs`` don't carry.
 
-        One row per file is enough (all chunks of a file share the manifest fields), so we
-        dedupe by ``native_id``. Documents predating the fingerprint fields (size 0) are
-        omitted, so they read as "not indexed" and get re-indexed once — self-healing.
-        Documents predating extract_sig/ocr_used read back as ""/False (never sig-stale).
+        A re-read artifact overwrites its chunks by id, but one that re-chunks into fewer pieces
+        would otherwise leave its old high-seq chunks searchable. Only those surplus chunks are
+        deleted: unchanged chunks stay put, so Meili never re-embeds them.
         """
-        out: dict[str, ManifestEntry] = {}
+        keep = {doc.id for doc in docs}
+        parents = sorted({doc.parent_id for doc in docs})
+        orphans: list[str] = []
+        for start in range(0, len(parents), 500):
+            quoted = ", ".join(f'"{p}"' for p in parents[start : start + 500])
+            for rec in self._documents(f"parent_id IN [{quoted}]", ["id"]):
+                doc_id = rec.get("id")
+                if doc_id is not None and str(doc_id) not in keep:
+                    orphans.append(str(doc_id))
+        if orphans:
+            self._index.delete_documents(ids=orphans)
+        return len(orphans)
+
+    def _documents(self, filter_expr: str, fields: list[str]) -> list[dict[str, Any]]:
+        """Every document matching a filter (selected fields only), fetched page by page."""
+        out: list[dict[str, Any]] = []
         offset, limit = 0, self._fingerprint_page
         while True:
             res = self._index.get_documents(
-                {
-                    "filter": f'source = "{source}"',
-                    "fields": ["native_id", "size", "mtime", "extract_sig", "ocr_used"],
-                    "limit": limit,
-                    "offset": offset,
-                }
+                {"filter": filter_expr, "fields": fields, "limit": limit, "offset": offset}
             )
             rows = list(res.results)
-            for row in rows:
-                rec = row if isinstance(row, dict) else dict(row)
-                nid, size = rec.get("native_id"), rec.get("size")
-                if nid and isinstance(size, int) and size > 0:
-                    out[str(nid)] = ManifestEntry(
-                        FileStat(size, float(rec.get("mtime") or 0.0)),
-                        str(rec.get("extract_sig") or ""),
-                        bool(rec.get("ocr_used") or False),
-                    )
+            out.extend(row if isinstance(row, dict) else dict(row) for row in rows)
             if len(rows) < limit:
                 return out
             offset += limit
+
+    def indexed_manifest(self, source: str) -> dict[str, ManifestEntry]:
+        """The indexed manifest for a source: ``native_id -> (stat, extract_sig, ocr_used)``.
+
+        One row per artifact is enough (all its chunks share the manifest fields), so we
+        dedupe by ``native_id``. A row counts when it carries a fingerprint: a size (files) or,
+        for remote stores that report no size, an update time in ``mtime``. Documents
+        predating the fingerprint fields (both 0) are omitted, so they read as "not indexed"
+        and get re-indexed once — self-healing. Documents predating extract_sig/ocr_used read
+        back as ""/False (never sig-stale).
+        """
+        fields = ["native_id", "size", "mtime", "extract_sig", "ocr_used"]
+        out: dict[str, ManifestEntry] = {}
+        for rec in self._documents(f'source = "{source}"', fields):
+            nid, size = rec.get("native_id"), rec.get("size")
+            size = size if isinstance(size, int) else 0
+            mtime = float(rec.get("mtime") or 0.0)
+            if nid and (size > 0 or mtime > 0):
+                out[str(nid)] = ManifestEntry(
+                    FileStat(size, mtime),
+                    str(rec.get("extract_sig") or ""),
+                    bool(rec.get("ocr_used") or False),
+                )
+        return out
 
     def search(
         self,

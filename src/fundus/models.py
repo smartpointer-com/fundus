@@ -76,17 +76,23 @@ def payload_bytes(payload: object) -> bytes:
 
 
 class SourceItem(BaseModel):
-    """One logical artifact emitted by a source (an email, chat window, or file)."""
+    """One logical artifact emitted by a source (an email, chat window, file, or meeting note
+    or transcript)."""
 
     source: str  # configured source instance name
-    type: str  # connector type ("notmuch", "wacli", "files", ...)
+    type: str  # connector type ("notmuch", "wacli", "files", "granola", ...)
     native_id: str  # stable id within the source
-    item_kind: Literal["email", "chat_window", "file"]
+    item_kind: Literal["email", "chat_window", "file", "note", "transcript"]
     title: str | None = None
     path: str | None = None
+    # A web link to the original, for remote sources whose artifacts have no local path
+    # (e.g. a Granola note). Stored with each chunk so a search hit carries it.
+    url: str | None = None
     mime_type: str | None = None
-    size: int | None = None  # file items only: byte size (fingerprint for --full reconcile)
-    mtime: float | None = None  # file items only: epoch mtime (fingerprint for --full reconcile)
+    # --full fingerprint for mutable sources (TreeSource). Files: byte size + epoch mtime. Remote
+    # stores without a size (Granola) leave size unset and put the last-update time in mtime.
+    size: int | None = None
+    mtime: float | None = None
     ts: datetime
     actors: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
@@ -186,11 +192,13 @@ class IndexDocument(BaseModel):
     actors: list[str] = Field(default_factory=list)
     tags: list[str] = Field(default_factory=list)
     path: str | None = None
+    url: str | None = None  # web link to the original (remote sources); stored, not filterable
     mime: str | None = None
     lang: list[str] = Field(default_factory=list)
     msg_ids: list[str] | None = None  # e.g. expand a chat window back to messages
-    # File fingerprint (0 for non-file items). Stored, not filterable; `--full` reads it back as the
-    # indexed manifest and diffs it against the live tree to find edited/new/removed files.
+    # Change fingerprint of a mutable source's artifact (0 for append-only sources). Stored, not
+    # filterable; `--full` reads it back as the indexed manifest and diffs it against the live
+    # source to find edited/new/removed artifacts. Remote stores leave size 0 and use mtime alone.
     size: int = 0
     mtime: float = 0.0
     # Extraction provenance: "<engine>:<engine fingerprint>" of the engine that produced the text,

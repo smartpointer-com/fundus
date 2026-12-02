@@ -7,6 +7,7 @@ from typing import Any
 from fundus.config import SourceConfig
 from fundus.sources.base import Source
 from fundus.sources.files import FilesSource
+from fundus.sources.granola import KEY_ENV, GranolaSource
 from fundus.sources.notmuch import NotmuchSource
 from fundus.sources.wacli import WacliSource
 
@@ -44,4 +45,12 @@ def build_source(cfg: SourceConfig) -> Source:
     if cfg.type == "wacli":
         kwargs = {k: v for k, v in opts.items() if k in _WACLI_KEYS}
         return WacliSource(cfg.name, db=opts["db"], **kwargs)
+    if cfg.type == "granola":
+        return GranolaSource(
+            cfg.name,
+            api_key=opts.get("api_key"),
+            api_key_env=opts.get("api_key_env", KEY_ENV),
+            transcripts=opts.get("transcripts", True),
+            tags=tuple(opts.get("tags", ("granola",))),
+        )
     raise KeyError(f"unknown source type: {cfg.type!r}")

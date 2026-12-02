@@ -25,6 +25,7 @@ class FakeSink:
         self.docs = []
         self.deleted = []
         self.deleted_parents = []
+        self.orphan_checks = []  # one list of doc ids per delete_orphans call
         # Accept plain FileStat values for convenience; normalize to ManifestEntry.
         self._manifest = {
             nid: v if isinstance(v, ManifestEntry) else ManifestEntry(v)
@@ -44,6 +45,10 @@ class FakeSink:
     def delete_parents(self, parent_ids):
         self.deleted_parents.append(set(parent_ids))
         return len(parent_ids)
+
+    def delete_orphans(self, docs):
+        self.orphan_checks.append([d.id for d in docs])
+        return 0
 
     def indexed_manifest(self, source):
         return dict(self._manifest)
@@ -685,3 +690,76 @@ def test_engine_detected_languages_reach_the_index_doc():
     )
     _pipeline(sink, LangExtractor()).index_source(FakeSource("docs", [item]))
     assert sink.docs and all(d.lang == ["de"] for d in sink.docs)
+
+
+# --- mutable-source support: orphan pruning, empty enumeration, load order, Markdown text -------
+
+
+def test_markdown_text_payload_is_parsed_into_blocks():
+    item = _item(
+        item_kind="note", mime_type="text/markdown", payload=TextPayload(text="# A\n\nbody")
+    )
+    res = to_extraction(item, FakeExtractor(), DictCache(), ExtractOptions())
+    assert [(b.type, b.text) for b in res.blocks] == [("heading", "A"), ("paragraph", "body")]
+    assert res.engine.name == "native"
+    plain = to_extraction(_item(payload=TextPayload(text="# A")), None, None, ExtractOptions())
+    assert plain.blocks[0].type == "paragraph"  # unmarked text stays one opaque stream
+
+
+def test_incremental_drain_prunes_orphans_after_each_batch():
+    sink = FakeSink()
+    items = [
+        _item(source="mail", native_id=f"m{i}", item_kind="email", payload=TextPayload(text="x"))
+        for i in range(3)
+    ]
+    _pipeline(sink, FakeExtractor()).index_source(FakeSource("mail", items))  # batch_size=2
+    # every upserted doc went through an orphan check, batch by batch
+    assert sorted(i for ids in sink.orphan_checks for i in ids) == sorted(d.id for d in sink.docs)
+    assert len(sink.orphan_checks) == 2
+
+
+def test_failed_item_is_not_pruned():
+    class Boom(FakeExtractor):
+        def extract(self, req):
+            raise ValueError("unreadable")
+
+    sink = FakeSink()
+    item = _item(source="docs", mime_type="application/pdf", payload=BlobPayload(data=b"%PDF"))
+    _pipeline(sink, Boom()).index_source(FakeSource("docs", [item]))
+    assert sink.docs == [] and sink.orphan_checks == []  # its indexed chunks stay untouched
+
+
+def test_full_tree_reconcile_skips_the_orphan_check():
+    # Reconcile clears changed parents up front, so the per-batch orphan query would be wasted.
+    sink = FakeSink(manifest={"a": FileStat(2, 100.0)})
+    src = FakeTreeSource("docs", {"a": (FileStat(3, 200.0), b"aaa")})
+    _pipeline(sink, FakeExtractor()).index_source(src, full=True)
+    assert sink.docs and sink.orphan_checks == []
+
+
+def test_full_tree_reconcile_refuses_an_empty_enumeration():
+    # Below the absolute floor, but EVERYTHING reads as removed: a key that suddenly sees
+    # nothing, an empty mount point. Refuse unless the purge is explicit.
+    sink = FakeSink(manifest={f"f{i}": FileStat(0, 100.0) for i in range(3)})
+    pipeline = _pipeline(sink, FakeExtractor())
+    with pytest.raises(RuntimeError, match="refusing to prune 3 of 3"):
+        pipeline.index_source(FakeTreeSource("meetings", {}), full=True)
+    assert sink.deleted_parents == []
+    pipeline.index_source(FakeTreeSource("meetings", {}), full=True, allow_mass_delete=True)
+    assert len(sink.deleted_parents[0]) == 3
+
+
+def test_full_tree_reconcile_loads_in_sorted_order():
+    class Recording(FakeTreeSource):
+        def __init__(self, *a, **k):
+            super().__init__(*a, **k)
+            self.loaded = []
+
+        def load(self, native_id):
+            self.loaded.append(native_id)
+            return super().load(native_id)
+
+    ids = ["n2#transcript", "n1", "n2", "n1#transcript"]
+    src = Recording("meetings", {nid: (FileStat(0, 1.0), b"x") for nid in ids})
+    _pipeline(FakeSink(), FakeExtractor()).index_source(src, full=True)
+    assert src.loaded == ["n1", "n1#transcript", "n2", "n2#transcript"]  # siblings adjacent

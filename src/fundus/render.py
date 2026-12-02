@@ -46,6 +46,8 @@ def print_result(n: int, g: dict[str, Any]) -> None:
         f"{g.get('title') or '(untitled)'}"
     )
     typer.echo(f"      {fmt_ts(g.get('ts'))}   ref: {ref}   ({len(g.get('chunks', []))} hit(s))")
+    if g.get("url"):
+        typer.echo(f"      url: {g['url']}")
     snippet = " ".join((g.get("snippet") or "").split())
     if snippet:
         typer.echo(f"      {snippet}")

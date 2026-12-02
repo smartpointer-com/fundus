@@ -16,11 +16,11 @@ dependencies = [
   "pydantic>=2.6",
   "httpx>=0.27",
   "meilisearch>=0.31",
-  "selectolax>=0.3",
+  "selectolax>=0.3,<1",  # 1.0 removed the Modest parser (selectolax.parser.HTMLParser)
   "python-calamine>=0.2",
   "puremagic>=1.27",
   "structlog>=24.1",
-  "mcp>=1.0",
+  "mcp>=1.0,<2",  # 2.x renamed FastMCP (MCPServer) and changed its API
   "uvicorn>=0.30",  # ASGI server for the MCP HTTP transports
   "markdown-it-py>=3.0",
 ]

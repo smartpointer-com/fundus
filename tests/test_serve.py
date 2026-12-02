@@ -87,6 +87,19 @@ def test_locate_tool_unknown_ref_without_notmuch():
     assert locate_tool(_config(), "abc@example")["kind"] == "unknown"
 
 
+def test_locate_tool_names_a_granola_meeting():
+    cfg = _config(meetings=("granola", {}))
+    assert locate_tool(cfg, "not_AbCdEfGhIjKlMn#transcript") | {"open": ""} == {
+        "kind": "meeting",
+        "note_id": "not_AbCdEfGhIjKlMn",
+        "part": "transcript",
+        "open": "",
+    }
+    assert locate_tool(cfg, "not_AbCdEfGhIjKlMn")["part"] == "note"
+    # without a granola source configured, the ref is not claimed
+    assert locate_tool(_config(), "not_AbCdEfGhIjKlMn")["kind"] == "unknown"
+
+
 def test_build_mcp_registers_tools_without_error():
     server = build_mcp(FakeSink(), _config())
     assert server is not None

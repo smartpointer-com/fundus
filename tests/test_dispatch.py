@@ -30,6 +30,10 @@ def test_dispatch_routes_by_kind_and_mime():
     assert isinstance(chunker_for(_item("file", "application/pdf")), TextChunker)
     assert isinstance(chunker_for(_item("email")), TextChunker)
     assert isinstance(chunker_for(_item("chat_window")), ChatChunker)
+    assert isinstance(chunker_for(_item("note", "text/markdown")), TextChunker)
+    transcript = chunker_for(_item("transcript"))
+    assert isinstance(transcript, ChatChunker) and transcript.item_actors
+    assert not chunker_for(_item("chat_window")).item_actors
 
 
 def test_parse_sheets_csv_mislabeled_as_excel():

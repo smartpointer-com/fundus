@@ -23,6 +23,8 @@ def is_tabular(mime: str | None) -> bool:
 def chunker_for(item: SourceItem) -> Chunker:
     if item.item_kind == "chat_window":
         return ChatChunker()
+    if item.item_kind == "transcript":  # a meeting transcript windows like a chat
+        return ChatChunker(item_actors=True)
     if item.item_kind == "file" and is_tabular(item.mime_type):
         return TabularChunker()
     return TextChunker()

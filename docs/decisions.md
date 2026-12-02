@@ -155,3 +155,30 @@ upgrades into surprise corpus-wide re-OCR nights. Re-extraction after an
 upgrade is always an explicit command (`fundus reparse`), which replaces a
 document only after its fresh extraction succeeded. (Manual pinning via the
 engine `version` config field remains as a blunt fallback lever.)
+
+## 17. Granola is read from its API, not from a local mirror
+
+Mail, WhatsApp and Slack are indexed from local archives that other tools keep in
+sync. Part of the reason is the credentials: a mail or chat account lets whoever
+holds it send messages as the user, so an indexer — or an agent — should not hold
+it. A Granola API key carries no comparable power. It reads notes and transcripts;
+beyond that it can only register webhook endpoints, whose deliveries carry note
+ids and timestamps, no content, and — if it was created with that permission —
+delete the owner's notes. Notes are plain text and cheap to fetch again. So the
+`granola` source calls the public API directly, with a key of its own in the env file, and needs no
+sync job or archive format to maintain.
+
+The cost is that no copy of the originals exists outside Granola. The index keeps
+the text of every meeting it has seen, and the reconcile is built so losing
+access does not erase it: a rejected key (401/403) or an unreachable API fails
+the source without touching the index, and a listing that comes back empty is
+refused like any other mass deletion. A user who wants a faithful archive can
+still mirror Granola to disk and point a `files` source at the result.
+
+A note is mutable — its summary is regenerated and edited after the meeting —
+so the connector implements the file-tree reconcile protocol with `updated_at` as
+the fingerprint (decision 8). A meeting becomes two artifacts: the note (summary
+and the owner's own notes, chunked on its headings) and the transcript (windowed
+like a chat, decision 11). Searching summaries is then not crowded out by
+transcript windows, and the verbatim record stays one filter away
+(`item_kind = "transcript"`).

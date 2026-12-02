@@ -53,3 +53,18 @@ def test_mapping_carries_extraction_provenance():
     # defaults stay empty for callers that don't extract (text payloads, tests)
     plain = to_index_document(_item(), chunk)
     assert plain.extract_sig == "" and plain.ocr_used is False
+
+
+def test_mapping_carries_url_and_mtime_only_fingerprint():
+    item = _item(
+        source="meetings",
+        type="granola",
+        native_id="not_1",
+        item_kind="note",
+        url="https://notes.example.com/d/1",
+        mtime=1700000000.5,
+    )
+    doc = to_index_document(item, Chunk(parent_id="p", seq=0, text="x"))
+    assert doc.url == "https://notes.example.com/d/1"
+    assert doc.size == 0 and doc.mtime == 1700000000.5
+    assert to_index_document(_item(), Chunk(parent_id="p", seq=0, text="x")).url is None

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -35,6 +36,10 @@ PathPrefixOpt = typer.Option(
     [], "--path-prefix", help="Only documents whose id/path starts with PREFIX (repeatable)."
 )
 BakeoffOutOpt = typer.Option(None, help="Write each engine's Markdown here.")
+
+# Connector settings that hold a credential (`api_key`, `token`, ...) but not ones that merely
+# name where it lives (`api_key_env`).
+_SECRET_KEY = re.compile(r"(?:^|_)(?:key|token|secret|password)$", re.IGNORECASE)
 
 
 @app.command(rich_help_panel=INDEXING)
@@ -105,8 +110,9 @@ def reparse(
     extraction cache (the fresh result overwrites the cached row), then re-chunk/re-embed/
     re-upsert. For re-extraction WITHOUT any file change: after an engine upgrade judged worth
     a re-OCR (cache keys deliberately ignore live engine versions), or any other reason to
-    distrust indexed text. File-tree sources only. Note a config change (e.g. a new ocr_engine)
-    needs no manual reparse — the next --full reconcile spots the extract_sig drift itself."""
+    distrust indexed text. File-tree sources only (sources whose content arrives as text, like
+    Granola, have nothing to re-extract). Note a config change (e.g. a new ocr_engine) needs no
+    manual reparse — the next --full reconcile spots the extract_sig drift itself."""
     from fundus.sources.base import TreeSource
     from fundus.sources.registry import build_source
 
@@ -119,7 +125,7 @@ def reparse(
         if source and scfg.name != source:
             continue
         src = build_source(scfg)
-        if not isinstance(src, TreeSource):
+        if not isinstance(src, TreeSource) or not getattr(src, "reparsable", True):
             if source:  # explicitly requested a source reparse cannot serve
                 typer.echo(
                     f"{scfg.name}: not a file-tree source (reparse re-reads files)", err=True
@@ -226,9 +232,9 @@ def query(
     ),
     config: Path | None = ConfigOpt,
 ) -> None:
-    """Hybrid search. Each result carries a follow-up `ref` (email Message-ID, file path, or chat
-    JID), its timestamp, source/kind, relevance score, and a matched snippet. Use --json for
-    machine output and --fields to pick columns."""
+    """Hybrid search. Each result carries a follow-up `ref` (email Message-ID, file path, chat
+    JID, or Granola note id — with a `url` to open it), its timestamp, source/kind, relevance
+    score, and a matched snippet. Use --json for machine output and --fields to pick columns."""
     cfg = load_config(config)
     groups = build_sink(cfg).search(
         text, semantic_ratio=semantic_ratio, filters=filters, limit=limit
@@ -250,8 +256,9 @@ def list_sources(
         counts = {}
 
     def detail(s: Any) -> dict[str, Any]:
+        # A connector may take a credential inline (e.g. a Granola `api_key`); never echo it.
         return {
-            k: v
+            k: "***" if _SECRET_KEY.search(k) else v
             for k, v in s.model_dump(exclude={"name", "type"}).items()
             if v not in (None, "", [], {})
         }

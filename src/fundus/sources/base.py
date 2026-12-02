@@ -33,18 +33,24 @@ class Source(Protocol):
 
 @runtime_checkable
 class TreeSource(Source, Protocol):
-    """A source backed by a mutable file tree (vs. an append-only mail/chat store).
+    """A source whose artifacts change in place — a file tree, or a remote store such as
+    Granola whose notes are edited after the fact (vs. an append-only mail/chat store).
 
     Implementing this opts the source into rsync-style ``--full`` reconciliation:
-    the pipeline reads every live file's fingerprint, diffs it against the indexed
-    manifest, and re-indexes only what changed — independent of the mtime cursor, so
-    an edit is caught even when its mtime regressed or never moved.
+    the pipeline reads every live artifact's fingerprint, diffs it against the indexed
+    manifest, and re-indexes only what changed — independent of the cursor, so an edit is
+    caught even when the cursor missed it (a regressed mtime, a failed fetch).
+
+    A source whose content arrives as text sets ``reparsable = False``: ``fundus reparse``
+    (cache-bypassing re-extraction) then leaves it alone.
     """
 
     def fingerprints(self) -> Iterator[tuple[str, FileStat]]:
-        """Yield ``(native_id, FileStat)`` for every live file — stat only, no byte reads."""
+        """Yield ``(native_id, FileStat)`` for every live artifact — metadata only, no content
+        reads. A remote store without sizes reports ``size=0`` and its update time as mtime."""
         ...
 
     def load(self, native_id: str) -> SourceItem | None:
-        """Materialize one file into a SourceItem (reading its bytes); None if unreadable/skipped."""
+        """Materialize one artifact into a SourceItem (reading its content); None if gone or
+        skipped."""
         ...

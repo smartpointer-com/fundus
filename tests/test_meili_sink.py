@@ -10,6 +10,7 @@ class FakeIndex:
         self.settings = None
         self.added: list[list[dict]] = []
         self.deleted: list[str] = []
+        self.deleted_ids: list[list[str]] = []
         self.last_params: dict | None = None
         self.doc_queries: list[dict] = []
         self._resp = search_response or {}
@@ -24,7 +25,10 @@ class FakeIndex:
         return {"taskUid": 1}
 
     def delete_documents(self, ids=None, *, filter=None):  # mirrors the real client's signature
-        self.deleted.append(filter)
+        if ids is not None:
+            self.deleted_ids.append(list(ids))
+        else:
+            self.deleted.append(filter)
         return {"taskUid": 1}
 
     def search(self, query, params=None):
@@ -211,3 +215,38 @@ def test_search_skips_query_embed_when_keyword_only():
     sink.search("hello", semantic_ratio=0.0)
     assert qe.calls == []
     assert "vector" not in idx.last_params
+
+
+def test_delete_orphans_removes_only_surplus_chunks():
+    # Parent p re-read into 2 chunks; the index still holds its old 3rd chunk.
+    idx = FakeIndex(documents=[{"id": "p-0"}, {"id": "p-1"}, {"id": "p-2"}])
+    sink = MeiliSink(index="c", client=FakeClient(idx))
+    docs = [
+        IndexDocument(id=f"p-{i}", source="s", item_kind="note", parent_id="p", body="x")
+        for i in range(2)
+    ]
+    assert sink.delete_orphans(docs) == 1
+    assert idx.deleted_ids == [["p-2"]]
+    assert idx.doc_queries[0]["filter"] == 'parent_id IN ["p"]'
+    assert idx.doc_queries[0]["fields"] == ["id"]
+
+
+def test_delete_orphans_noop_when_nothing_is_surplus():
+    idx = FakeIndex(documents=[{"id": "p-0"}])
+    sink = MeiliSink(index="c", client=FakeClient(idx))
+    doc = IndexDocument(id="p-0", source="s", item_kind="note", parent_id="p", body="x")
+    assert sink.delete_orphans([doc]) == 0
+    assert idx.deleted_ids == [] and idx.deleted == []
+
+
+def test_indexed_manifest_accepts_mtime_only_fingerprints():
+    # A remote store (Granola) has no sizes: its fingerprint is the update time alone.
+    idx = FakeIndex(documents=[{"native_id": "not_1", "size": 0, "mtime": 1700000000.5}])
+    manifest = MeiliSink(index="c", client=FakeClient(idx)).indexed_manifest("meetings")
+    assert manifest == {"not_1": ManifestEntry(FileStat(0, 1700000000.5), "", False)}
+
+
+def test_search_groups_carry_the_url():
+    hits = {"hits": [{"id": "1", "parent_id": "A", "url": "https://notes.example.com/d/1"}]}
+    sink = MeiliSink(index="c", client=FakeClient(FakeIndex(search_response=hits)))
+    assert sink.search("q")[0]["url"] == "https://notes.example.com/d/1"

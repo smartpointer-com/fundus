@@ -271,3 +271,36 @@ def test_cli_version():
     result = runner.invoke(app, ["version"])
     assert result.exit_code == 0
     assert result.output.strip() == "v0.1.0"
+
+
+def test_cli_reparse_leaves_text_sources_alone(tmp_path, monkeypatch):
+    from fundus.models import FileStat, ManifestEntry
+
+    f = _reparse_config(tmp_path)
+    f.write_text(f.read_text() + '[[sources]]\nname = "meetings"\ntype = "granola"\n')
+    manifest = {
+        "docs": {"/t/a.pdf": ManifestEntry(FileStat(1, 1.0), "tika:", False)},
+        "meetings": {"not_1": ManifestEntry(FileStat(0, 1.0), "native:", False)},
+    }
+    monkeypatch.setattr("fundus.cli.build_sink", lambda cfg: _FakeManifestSink(manifest))
+    result = runner.invoke(app, ["reparse", "--dry-run", "--config", str(f)])
+    assert result.exit_code == 0
+    assert "docs: would re-parse 1 documents" in result.output
+    assert "meetings" not in result.output  # a tree source, but nothing to re-extract
+    explicit = runner.invoke(
+        app, ["reparse", "--source", "meetings", "--dry-run", "--config", str(f)]
+    )
+    assert explicit.exit_code == 2
+
+
+def test_cli_sources_redacts_inline_credentials(tmp_path):
+    f = tmp_path / "fundus.toml"
+    f.write_text(
+        '[[sources]]\nname = "meetings"\ntype = "granola"\n'
+        'api_key = "grn_SECRETVALUE"\napi_key_env = "OTHER_GRANOLA_KEY"\n'
+    )
+    for args in (["sources"], ["sources", "--json"]):
+        result = runner.invoke(app, [*args, "--config", str(f)])
+        assert result.exit_code == 0
+        assert "grn_SECRETVALUE" not in result.output
+        assert "OTHER_GRANOLA_KEY" in result.output  # where the key lives is not itself a secret

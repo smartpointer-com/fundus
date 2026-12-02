@@ -76,26 +76,27 @@ def window_messages(
 
 
 class ChatChunker:
-    def __init__(self, params: ChatWindowParams | None = None) -> None:
+    """Windows ``item.extra["messages"]``. By default each window's ``actors`` are its senders;
+    with ``item_actors`` the item's own actors apply to every window instead — for a meeting
+    transcript, whose speaker labels ("Them") are no substitute for the attendee list."""
+
+    def __init__(
+        self, params: ChatWindowParams | None = None, *, item_actors: bool = False
+    ) -> None:
         self.p = params or ChatWindowParams()
+        self.item_actors = item_actors
 
     def chunk_messages(self, messages: list[ChatMessage], item: SourceItem) -> list[Chunk]:
         pid = parent_id(item.source, item.native_id)
         chunks: list[Chunk] = []
         for seq, win in enumerate(window_messages(messages, self.p)):
-            text = transcript(win)
-            chunks.append(
-                Chunk(
-                    parent_id=pid,
-                    seq=seq,
-                    text=text,
-                    meta={
-                        "msg_ids": [m.id for m in win],
-                        "ts": int(win[-1].ts.timestamp()),
-                        "actors": sorted({m.sender for m in win if m.sender}),
-                    },
-                )
-            )
+            meta: dict[str, object] = {
+                "msg_ids": [m.id for m in win],
+                "ts": int(win[-1].ts.timestamp()),
+            }
+            if not self.item_actors:  # absent -> the mapping falls back to item.actors
+                meta["actors"] = sorted({m.sender for m in win if m.sender})
+            chunks.append(Chunk(parent_id=pid, seq=seq, text=transcript(win), meta=meta))
         return chunks
 
     def chunk(self, doc: ExtractionResult, item: SourceItem) -> list[Chunk]:

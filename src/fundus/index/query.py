@@ -45,6 +45,7 @@ def group_by_parent(hits: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "title": hit.get("title"),
                 "ref": hit.get("native_id") or hit.get("path"),
                 "path": hit.get("path"),
+                "url": hit.get("url"),
                 "ts": hit.get("ts"),
                 "actors": hit.get("actors"),
                 "tags": hit.get("tags"),

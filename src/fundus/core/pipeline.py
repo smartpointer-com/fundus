@@ -65,19 +65,29 @@ def to_extraction(
 
     Text payloads and text/* files never touch the extraction engine; only binary
     documents do (cached; ``refresh`` bypasses the cache read to force a re-extract).
-    Tabular files return an empty placeholder — the tabular chunker reads their
-    bytes directly.
+    Markdown — a file, or a text payload a source marks ``text/markdown`` — is parsed into
+    structural blocks so the chunker can cut on its headings. Tabular files return an empty
+    placeholder — the tabular chunker reads their bytes directly.
     """
-    if isinstance(item.payload, TextPayload):
-        return ExtractionResult.from_text(item.payload.text)
-
     mime = item.mime_type or ""
+    if isinstance(item.payload, TextPayload):
+        return _native_text(item.payload.text, mime)
+
     if is_tabular(mime):
         return ExtractionResult.from_text("")
 
     data = payload_bytes(item.payload)
+    if mime.startswith("text/"):
+        return _native_text(data.decode("utf-8", errors="replace"), mime)
+
+    req = ExtractRequest(data=data, mime_type=mime, filename=item.title, options=options)
+    return extract_with_cache(extractor, cache, req, refresh=refresh)
+
+
+def _native_text(text: str, mime: str) -> ExtractionResult:
+    """Already-textual content, read without an engine: Markdown parsed into structural blocks,
+    HTML reduced to its text, anything else passed through as one stream."""
     if mime == "text/markdown":
-        text = data.decode("utf-8", errors="replace")
         return ExtractionResult(
             engine=EngineRef(name="native", version="1"),
             blocks=markdown_to_blocks(text),
@@ -87,12 +97,8 @@ def to_extraction(
     if mime == "text/html":
         from selectolax.parser import HTMLParser
 
-        return ExtractionResult.from_text(HTMLParser(data.decode("utf-8", errors="replace")).text())
-    if mime.startswith("text/"):
-        return ExtractionResult.from_text(data.decode("utf-8", errors="replace"))
-
-    req = ExtractRequest(data=data, mime_type=mime, filename=item.title, options=options)
-    return extract_with_cache(extractor, cache, req, refresh=refresh)
+        return ExtractionResult.from_text(HTMLParser(text).text())
+    return ExtractionResult.from_text(text)
 
 
 def engine_fingerprints(extractor: Extractor) -> dict[str, str]:
@@ -288,23 +294,42 @@ class Pipeline:
                 return []
         return []  # unreachable; satisfies the type checker
 
-    def _drain(self, items: Iterable[SourceItem], refresh_nids: set[str] | None = None) -> int:
+    def _drain(
+        self,
+        items: Iterable[SourceItem],
+        refresh_nids: set[str] | None = None,
+        *,
+        prune: bool = True,
+    ) -> int:
         """Process items through the worker pool, batching upserts; return chunks written.
 
         Items whose native_id is in ``refresh_nids`` re-extract through the cache-bypassing
-        refresh path (their indexed text was produced under superseded extraction settings)."""
+        refresh path (their indexed text was produced under superseded extraction settings).
+
+        With ``prune`` (the default), each upserted batch is followed by deleting the surplus
+        chunks of its parents: a re-read artifact that now chunks into fewer pieces (an edited
+        file or note) must not leave its old tail searchable. An item that failed contributes no
+        docs, so its indexed chunks are kept. Callers that cleared the parents beforehand pass
+        ``prune=False``."""
         batch: list[IndexDocument] = []
         total = 0
-        # Workers extract + chunk concurrently; the main thread batches the upserts.
+
+        def flush() -> None:
+            self._sink.upsert(batch)
+            if prune:
+                self._sink.delete_orphans(batch)
+
+        # Workers extract + chunk concurrently; the main thread batches the upserts. An item's
+        # docs always land in one batch, so the orphan check sees all of its new chunk ids.
         process = partial(self._process_item, refresh_nids=refresh_nids)
         for docs in parallel_map(items, process, workers=self._workers):
             batch.extend(docs)
             total += len(docs)
             if len(batch) >= self._batch:
-                self._sink.upsert(batch)
+                flush()
                 batch = []
         if batch:
-            self._sink.upsert(batch)
+            flush()
         return total
 
     def index_source(
@@ -315,7 +340,8 @@ class Pipeline:
         force: bool = False,
         allow_mass_delete: bool = False,
     ) -> int:
-        # A full pass on a file tree reconciles by content fingerprint, not the mtime cursor.
+        # A full pass on a mutable source (file tree, Granola) reconciles by fingerprint, not by
+        # the cursor.
         if full and isinstance(source, TreeSource):
             return self._reconcile_tree(source, allow_mass_delete=allow_mass_delete)
         cursor = None if force else self._state.get_cursor(source.name)
@@ -328,11 +354,12 @@ class Pipeline:
         return total
 
     def _reconcile_tree(self, source: TreeSource, *, allow_mass_delete: bool = False) -> int:
-        """Rsync-style ``--full`` for a file tree: diff the live tree's fingerprints against the
-        indexed manifest, re-index new/edited files and drop removed ones — independent of the
-        mtime cursor, so an edit is caught even if its mtime regressed or never moved. Unedited
-        files whose stored extract_sig no longer matches the current extraction configuration
-        (e.g. a different OCR engine) re-parse through the cache-bypassing refresh path."""
+        """Rsync-style ``--full`` for a mutable source: diff the live fingerprints against the
+        indexed manifest, re-index new/edited artifacts and drop removed ones — independent of
+        the cursor, so an edit is caught even if its mtime regressed or never moved (or, for a
+        remote store, a fetch failed). Unedited files whose stored extract_sig no longer matches
+        the current extraction configuration (e.g. a different OCR engine) re-parse through the
+        cache-bypassing refresh path."""
         disk = dict(source.fingerprints())
         manifest = self._sink.indexed_manifest(source.name)
         changed, removed = diff_tree(disk, {nid: e.stat for nid, e in manifest.items()})
@@ -346,21 +373,29 @@ class Pipeline:
                 "extraction settings changed; re-parsing", source=source.name, stale=len(stale)
             )
         # Guardrail against mass pruning: when a large share of the manifest reads as removed,
-        # an incomplete enumeration (unmounted volume, permission failure, resource exhaustion)
-        # is as likely as a genuine mass deletion — and pruning on a bad read is destructive.
-        # Abort by default; an intentional purge re-runs with --allow-mass-delete.
-        if not allow_mass_delete and len(removed) > max(_MASS_DELETE_FLOOR, len(manifest) // 4):
+        # an incomplete enumeration (unmounted volume, permission failure, resource exhaustion,
+        # an API key that suddenly sees nothing) is as likely as a genuine mass deletion — and
+        # pruning on a bad read is destructive. An enumeration that comes back entirely empty
+        # is refused even below the floor. Abort by default; an intentional purge re-runs with
+        # --allow-mass-delete.
+        everything = bool(manifest) and not disk
+        if not allow_mass_delete and (
+            everything or len(removed) > max(_MASS_DELETE_FLOOR, len(manifest) // 4)
+        ):
             raise RuntimeError(
-                f"refusing to prune {len(removed)} of {len(manifest)} indexed files for source "
-                f"{source.name!r}: either the live tree is incompletely enumerated, or this is "
-                "a deliberate mass deletion — re-run with --allow-mass-delete if it is"
+                f"refusing to prune {len(removed)} of {len(manifest)} indexed items for source "
+                f"{source.name!r}: either the live source is incompletely enumerated, or this "
+                "is a deliberate mass deletion — re-run with --allow-mass-delete if it is"
             )
         # Clear changed parents too (not just removed): a file that re-chunks into fewer pieces
         # would otherwise leave orphaned high-seq chunks behind under the same parent id.
         dead = {parent_id(source.name, nid) for nid in changed | stale | removed}
         self._sink.delete_parents(dead)
-        items = (item for nid in changed | stale if (item := source.load(nid)) is not None)
-        total = self._drain(items, refresh_nids=stale)
+        # Sorted, so sibling artifacts of one record load back to back (a Granola note and its
+        # transcript share one API fetch) and runs are reproducible.
+        targets = sorted(changed | stale)
+        items = (item for nid in targets if (item := source.load(nid)) is not None)
+        total = self._drain(items, refresh_nids=stale, prune=False)
         self._state.set_cursor(source.name, source.current_cursor())
         log.info(
             "reconciled",

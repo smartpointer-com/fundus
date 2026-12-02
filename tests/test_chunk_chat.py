@@ -83,3 +83,20 @@ def test_chat_chunker_reads_item_extra():
     assert len(chunks) == 1
     assert chunks[0].meta["msg_ids"] == ["0", "1", "2"]
     assert chunks[0].meta["actors"] == ["a"]
+
+
+def test_chat_chunker_item_actors_leaves_window_actors_to_the_item():
+    msgs = [{"id": "t0", "ts": "2024-01-01T12:00:00", "sender": "Them", "text": "hi"}]
+    item = SourceItem(
+        source="meetings",
+        type="granola",
+        native_id="not_1#transcript",
+        item_kind="transcript",
+        ts=datetime(2024, 1, 1, tzinfo=UTC),
+        actors=["Ada Example <ada@example.com>"],
+        payload=TextPayload(text=""),
+        extra={"messages": msgs},
+    )
+    (chunk,) = ChatChunker(item_actors=True).chunk(None, item)
+    assert "actors" not in chunk.meta  # the mapping falls back to item.actors
+    assert chunk.meta["msg_ids"] == ["t0"]

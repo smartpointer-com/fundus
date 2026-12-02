@@ -10,6 +10,7 @@ the logic (testable); ``build_mcp``/``run_server`` wire them to the transport.
 from __future__ import annotations
 
 import os
+import re
 from typing import Annotated, Any
 
 from pydantic import Field
@@ -102,11 +103,23 @@ def _notmuch_locate(config: FundusConfig, ref: str) -> list[str]:
     return []
 
 
+_GRANOLA_REF = re.compile(r"^(not_[A-Za-z0-9]{14})(#transcript)?$", re.IGNORECASE)
+
+
 def locate_tool(config: FundusConfig, ref: str) -> dict[str, Any]:
     """Resolve a search hit's ``ref`` to something openable: a file path passes through; an email
-    Message-ID resolves to its maildir file(s) via notmuch."""
+    Message-ID resolves to its maildir file(s) via notmuch; a Granola meeting ref names its note
+    (it has no local file — the hit's ``url`` opens it in Granola)."""
     if ref.startswith("/"):
         return {"kind": "file", "path": ref, "exists": os.path.exists(ref)}
+    if (m := _GRANOLA_REF.match(ref)) and any(s.type == "granola" for s in config.sources):
+        return {
+            "kind": "meeting",
+            "note_id": m.group(1),
+            "part": "transcript" if m.group(2) else "note",
+            "open": "no local file: open the search hit's `url`, or fetch the note by id "
+            "with a Granola tool",
+        }
     files = _notmuch_locate(config, ref)
     if files:
         return {"kind": "email", "message_id": ref, "files": files}
@@ -134,7 +147,12 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
         ] = None,
         item_kind: Annotated[
             str | None,
-            Field(description=('Restrict to one item kind, e.g. "file", "email", "chat_window".')),
+            Field(
+                description=(
+                    'Restrict to one item kind: "file", "email", "chat_window", "note" (a meeting '
+                    'summary), or "transcript" (a meeting transcript).'
+                )
+            ),
         ] = None,
         since: Annotated[
             int | None, Field(description="Only items at/after this Unix epoch time (seconds).")
@@ -153,8 +171,9 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
             ),
         ] = None,
     ) -> list[dict[str, Any]]:
-        """Search the indexed corpus (email, chat, documents). Returns matching artifacts grouped
-        by parent and ranked by hybrid keyword+semantic relevance; each carries a ref/path to open.
+        """Search the indexed corpus (email, chat, documents, meeting notes and transcripts).
+        Returns matching artifacts grouped by parent and ranked by hybrid keyword+semantic
+        relevance; each carries a ref (and a path or url) to open.
         To narrow results, PREFER the typed source/item_kind/since/until parameters; use `filters`
         only for advanced expressions."""
         return search_tool(
@@ -176,8 +195,8 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
 
     @server.tool()
     def locate(ref: str) -> dict[str, Any]:
-        """Resolve a search hit's `ref` (a file path or an email Message-ID) to an openable
-        location on disk for further processing."""
+        """Resolve a search hit's `ref` (a file path, an email Message-ID, or a meeting note id)
+        to an openable location for further processing."""
         return locate_tool(config, ref)
 
     return server

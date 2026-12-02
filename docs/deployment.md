@@ -37,6 +37,7 @@ Copy this into `~/.config/fundus/DEPLOYMENT.local.md` and fill in your specifics
 - mail (notmuch):    db    = /path/to/maildir
 - chat (wacli):      db    = /path/to/whatsapp.db
 - documents (files): roots = [/path/to/docs, ...]
+- meetings (granola): API key in FUNDUS_GRANOLA_KEY (env_file)
 
 ## Services
 - Meilisearch:     http://127.0.0.1:7700   (admin key via FUNDUS_MEILI_KEY)

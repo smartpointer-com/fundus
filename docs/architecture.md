@@ -1,7 +1,7 @@
 # Fundus — Architecture
 
-Fundus indexes a heterogeneous corpus — email, chat messages, and document files —
-into **Meilisearch**, providing full-text and hybrid (keyword + semantic) search
+Fundus indexes a heterogeneous corpus — email, chat messages, document files, and
+meeting notes — into **Meilisearch**, providing full-text and hybrid (keyword + semantic) search
 for agents. It is organized around two plugin families — **sources** and
 **extraction engines** — both swappable by configuration.
 
@@ -23,8 +23,8 @@ for agents. It is organized around two plugin families — **sources** and
   ┌─────────────────────── Indexer host (writer) ────────────────────────┐
   │  fundus  (Python CLI / orchestrator) — a thin client; holds NO models │
   │     reads the configured source locations                             │
-  │        │ HTTP            │ HTTP              │ subprocess / sqlite     │
-  │        ▼                 ▼                   ▼                         │
+  │        │ HTTP            │ HTTP              │ subprocess / sqlite /   │
+  │        ▼                 ▼                   ▼ HTTPS (Granola API)     │
   │  Meilisearch       extraction engine(s)   notmuch CLI / wacli sqlite  │
   │  (Docker)          (Docker: docling/tika)                             │
   │        │ HTTP (fan-out: Fundus embeds documents + queries,           │
@@ -48,7 +48,7 @@ src/fundus/
   models.py         domain models (SourceItem, ExtractionResult/Block, Chunk, IndexDocument)
   render.py         shared search-result rendering (used by `query` and fundus-client)
   core/             pipeline, parallel worker pool, state (cursors), ids, reconcile (deletions)
-  sources/          base.Source + notmuch / wacli / files connectors + registry
+  sources/          base.Source + notmuch / wacli / files / granola connectors + registry
   extract/          base.Extractor + docling / tika adapters + escalating router + cache + registry
   chunk/            base.Chunker + text / chat / tabular + dispatch
   index/            base.Sink + meili impl + settings + query
@@ -76,11 +76,14 @@ docs/
 
 The pipeline passes a small set of typed records (`models.py`):
 
-- **`SourceItem`** — one logical artifact (email, chat window, file). Its
+- **`SourceItem`** — one logical artifact (email, chat window, file, meeting note or
+  transcript). Its
   `payload` is either a `TextPayload` (already textual — bypasses extraction) or
   a `BlobPayload` (binary document — goes through an engine). Connectors also emit
   **document attachments** as their own `file` items — email parts (notmuch) and
   documents shared in WhatsApp (wacli) — so they're searchable like any file.
+  Remote artifacts with no local file (a Granola note) carry a `url` instead of a
+  `path`.
 - **`ExtractionResult`** — engine-agnostic output: an ordered list of `Block`s
   (heading/paragraph/table/…), a Markdown serialization, and metadata. Rich
   engines populate structure; flat engines degrade to a paragraph stream.
@@ -104,8 +107,8 @@ state.set_cursor(source.name, source.current_cursor())   # atomic
 
 A `--full` run additionally reconciles the index against reality (see
 [Incremental indexing & deletions](#incremental-indexing--deletions) below):
-deletions for every source, and for **file-tree sources** a full content
-reconcile that also re-indexes edits the cursor cannot see.
+deletions for every source, and for **mutable sources** (file trees, Granola) a
+full content reconcile that also re-indexes edits the cursor cannot see.
 
 Flags: `--only <source>`, `--full`, `--force`, `--allow-mass-delete`,
 `--workers`. A global lock prevents concurrent runs.
@@ -123,7 +126,8 @@ vectors already in the index, making a re-run that changes little nearly free.
 (`semanticRatio` blending keyword + vector) with filters on `source`, `ts`,
 `actors`, `tags`, etc., then **group hits by `parent_id`** so the consumer gets
 artifacts rather than chunk fragments. Each result carries what's needed to act on
-it — a follow-up `ref` (email Message-ID / file path / chat JID), timestamp,
+it — a follow-up `ref` (email Message-ID / file path / chat JID / Granola note id,
+plus a `url` for remote artifacts), timestamp,
 source/kind, relevance score, and a matched snippet; `query` adds `--json` and
 `--fields`.
 
@@ -133,7 +137,8 @@ source/kind, relevance score, and a matched snippet; `query` adds `--json` and
 exposes three MCP tools — `search` (the hybrid query above), `sources` (what's
 indexed and the corpus roots), and `locate` (resolve a hit's `ref` to an openable
 path: a file passes through, an email Message-ID resolves to its maildir file via
-notmuch). Because the corpus lives in shared directories the agent can read, "find
+notmuch, a Granola meeting ref names its note — which has no local file; the hit's
+`url` opens it in Granola). Because the corpus lives in shared directories the agent can read, "find
 then open the original" is: `search` → follow the `ref`/`path` → read the file.
 
 Read-only rests on the server only ever exposing read tools (no mutating tool
@@ -223,6 +228,9 @@ embedder). Granularity differs per item kind, all consuming normalized `blocks`:
 - **Chat** — windows of consecutive messages within one conversation, bounded by
   a token budget with overlap; a long silence is a soft cut hint, never a hard
   trigger. Message ids/timestamps are retained so a hit expands back to messages.
+- **Meetings** — a Granola note is Markdown (header, AI summary, the owner's own
+  notes) and chunks like a document on its headings; its transcript windows like a
+  chat, with speaker-labelled lines and the meeting's attendees as `actors`.
 - **Spreadsheets / CSV** — per sheet, chunked by row groups with the header row
   repeated in each chunk so it is self-describing.
 
@@ -241,6 +249,12 @@ their own cursors. Only the broken source's cursor stays put. The run then exits
 non-zero, so a partial pass is visible in launchd's `LastExitStatus` instead of
 quietly leaving one source frozen.
 
+**Re-reads replace, never accumulate.** Every incrementally re-read artifact is
+followed by an orphan check: chunks indexed under its parent that the new pass no
+longer produced — an edited file or note that now chunks into fewer pieces — are
+deleted. Unchanged chunks keep their ids and are not touched (so Meili never
+re-embeds them), and an item that failed to process keeps its indexed chunks.
+
 **No duplicates.** Document ids are content-free and deterministic
 (`hash(source, native_id, chunk_seq)`), so when an item *is* re-read — because it
 changed, under `--force`, or during a `--full` reconcile — it produces the same
@@ -250,7 +264,7 @@ email is never indexed twice.
 
 `--full` **reconciles the index against reality** — the part a forward-only cursor
 structurally cannot do, since a deleted or out-of-band-edited artifact leaves no
-record for an incremental walk to observe. Two regimes, by source kind:
+record for an incremental walk to observe. Three regimes, by source kind:
 
 - **Append-only stores (mail, chat).** Their artifacts are immutable, so only
   additions (handled by the cursor) and deletions occur. `--full` reconciles
@@ -276,6 +290,17 @@ record for an incremental walk to observe. Two regimes, by source kind:
   that produced a given document triggers this: re-tuning docling never
   re-parses tika-produced documents.
 
+- **Remote mutable stores (the `granola` source).** A meeting note changes after
+  the meeting (the AI summary is regenerated, the owner edits it) and can be
+  deleted in Granola. It uses the same machinery as a file tree — the `TreeSource`
+  protocol — with the note's `updated_at` standing in for the mtime and no size:
+  the incremental pass lists notes `updated_after` the cursor, and `--full` lists
+  every note and diffs `updated_at` against the indexed manifest, re-fetching what
+  moved and pruning what's gone. A rejected key or an unreachable API fails the
+  source without touching the index, and an enumeration that comes back entirely
+  empty is refused like any other mass deletion — so losing access to Granola
+  leaves the indexed meetings searchable.
+
 The fingerprint (`size`, `mtime`) and provenance (`extract_sig`, `ocr_used`) are
 stored, non-filterable fields on each document — adding them triggers no
 index-settings change, and documents indexed before they existed simply read as
@@ -285,7 +310,8 @@ their next natural re-index.
 **`fundus reparse`** covers the remaining case: re-extraction nobody's diff can
 infer, e.g. after an engine *upgrade* judged worth a re-OCR (cache keys ignore
 live engine versions on purpose). It selects indexed file-tree documents
-(`--ocr-only`, `--path-prefix`, `--source`, `--dry-run`), re-extracts them with
+(`--ocr-only`, `--path-prefix`, `--source`, `--dry-run`; text-only sources such as
+Granola have nothing to re-extract and are skipped), re-extracts them with
 the cache bypassed, and — unlike the reconcile — deletes a document's old chunks
 only after its fresh extraction succeeded, so an engine outage mid-run can't
 wipe serviceable documents.
@@ -327,8 +353,8 @@ incremental that fires mid-full simply skips.
 
 ## Dependencies
 
-**Runtime:** `typer` (CLI), `pydantic` (models/config), `httpx` (extractor and
-embedder calls), `meilisearch` (official client), `selectolax` (email
+**Runtime:** `typer` (CLI), `pydantic` (models/config), `httpx` (extractor,
+embedder and Granola API calls), `meilisearch` (official client), `selectolax` (email
 HTML→text), `markdown-it-py` (Markdown→blocks), `python-calamine`
 (spreadsheets), `puremagic` (mime sniffing), `structlog`, `mcp` + `uvicorn`
 (serve). Standard library covers `sqlite3` (chat db, caches), `subprocess`
@@ -349,8 +375,8 @@ env-overridable, with a value-with-env-fallback convention for secrets. See
 [`config/fundus.example.toml`](../config/fundus.example.toml). Every source and
 path is supplied here — the toolkit ships with no built-in locations.
 
-**Secrets.** Keys (`FUNDUS_MEILI_KEY`, `FUNDUS_SERVE_TOKEN`, `FUNDUS_EMBED_KEY`)
-come from the environment. A configurable `env_file` (e.g. `~/.config/fundus.env`,
+**Secrets.** Keys (`FUNDUS_MEILI_KEY`, `FUNDUS_SERVE_TOKEN`, `FUNDUS_EMBED_KEY`,
+and `FUNDUS_GRANOLA_KEY` for a Granola source) come from the environment. A configurable `env_file` (e.g. `~/.config/fundus.env`,
 overridable with `$FUNDUS_ENV_FILE`) is **sourced at startup by every `fundus` /
 `fundus-client` invocation** — via bash, so quoting and `export` work — so the
 keys can live in one file rather than the shell, and so launchd jobs (which exec

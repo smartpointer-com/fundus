@@ -3,7 +3,8 @@
 
 # env_file = "~/.config/fundus.env"    # a KEY=VALUE secrets file every fundus process sources at
 #                          # startup if it exists — so FUNDUS_MEILI_KEY / FUNDUS_SERVE_TOKEN /
-#                          # FUNDUS_EMBED_KEY live in one file, not your shell. Override: $FUNDUS_ENV_FILE.
+#                          # FUNDUS_EMBED_KEY (and FUNDUS_GRANOLA_KEY for a granola source) live
+#                          # in one file, not your shell. Override: $FUNDUS_ENV_FILE.
 
 # [service]                # defaults for `fundus service install` (launchd jobs); each is also a flag
 # label_prefix = "fundus"  # job labels become <prefix>.index / .index-full / .serve (use reverse-DNS)
@@ -135,3 +136,15 @@ type  = "files"
 roots = ["/path/to/documents", "/path/to/more/documents"]
 # Any local tree works — e.g. a read-only Google Drive mirror kept fresh by
 # abbild (github.com/smartpointer-com/abbild).
+
+# [[sources]]
+# name = "meetings"
+# type = "granola"           # Granola meeting notes + transcripts, read from Granola's public API
+#                            # (an API key needs a Business or Enterprise plan). Each meeting
+#                            # indexes as a "note" (summary + your own notes) and a "transcript".
+# # The key is read from $FUNDUS_GRANOLA_KEY — put it in your env_file, not here. A second
+# # account? Point api_key_env at another variable. (An inline api_key also works but is
+# # discouraged; `fundus sources` masks it.)
+# api_key_env = "FUNDUS_GRANOLA_KEY"
+# transcripts = true         # false = index the notes only
+# tags = ["granola"]         # stamped on every item; the note's Granola folder names are added

@@ -38,6 +38,7 @@ def to_index_document(
         actors=actors,
         tags=item.tags,
         path=item.path,
+        url=item.url,
         mime=item.mime_type,
         lang=lang if isinstance(lang, list) else [],
         msg_ids=msg_ids,

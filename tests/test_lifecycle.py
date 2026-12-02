@@ -206,6 +206,9 @@ class NullSink:
     def delete_parents(self, parent_ids):
         return 0
 
+    def delete_orphans(self, docs):
+        return 0
+
     def indexed_manifest(self, source):
         return {}
 

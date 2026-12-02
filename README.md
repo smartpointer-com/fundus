@@ -1,7 +1,7 @@
 # Fundus
 
 Fundus is a self-hostable toolkit that indexes a heterogeneous corpus — **email,
-chat messages, and document files** — into [Meilisearch](https://www.meilisearch.com/),
+chat messages, document files, and meeting notes** — into [Meilisearch](https://www.meilisearch.com/),
 for full-text **and** hybrid (keyword + semantic) search designed for
 consumption by agents.
 
@@ -11,8 +11,9 @@ It is built around two plugin families, both swappable by configuration:
   (e.g. a Slack archive from
   [slack-scrollback](https://github.com/smartpointer-com/slack-scrollback)), or a file
   tree (e.g. a Google Drive mirror kept fresh by
-  [abbild](https://github.com/smartpointer-com/abbild)). Nothing is hard-coded
-  to a particular filesystem layout.
+  [abbild](https://github.com/smartpointer-com/abbild)), or
+  [Granola](https://www.granola.ai/) meeting notes and transcripts, read from its
+  public API. Nothing is hard-coded to a particular filesystem layout.
 - **Extraction engines** — how document bytes become text. An engine-agnostic
   interface supports swapping, A/B-testing, or *escalating* between engines
   (docling-serve, Apache Tika) without touching the rest of the pipeline.
@@ -24,6 +25,7 @@ sources ──▶ extraction (engine-agnostic) ──▶ chunking ──▶ Meil
  mail        docling-serve / tika / ...        text /                       (read-only
  chat         (Docker, swappable)              chat /        ▲               search)
  files                                         tabular       │
+ meetings
                                                      embeddings via a bare-metal,
                                                      OpenAI-compatible model endpoint
 ```

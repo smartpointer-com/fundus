@@ -43,4 +43,9 @@ class Sink(Protocol):
 
     def delete_parents(self, parent_ids: set[str]) -> int: ...
 
+    def delete_orphans(self, docs: Sequence[IndexDocument]) -> int:
+        """Delete indexed chunks under the parents of ``docs`` that ``docs`` do not replace —
+        the high-seq leftovers of an artifact that re-read into fewer chunks."""
+        ...
+
     def indexed_manifest(self, source: str) -> dict[str, ManifestEntry]: ...

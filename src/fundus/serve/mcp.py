@@ -11,12 +11,41 @@ from __future__ import annotations
 
 import os
 import re
+from datetime import UTC, date, datetime, timedelta
 from typing import Annotated, Any
 
 from pydantic import Field
 
 from fundus.config import FundusConfig
 from fundus.core.pipeline import build_search_sink
+
+TimeArg = int | float | str
+
+
+def to_epoch(value: TimeArg, *, end_of_day: bool = False) -> int:
+    """Unix seconds from an epoch number or an ISO 8601 date or date-time. A bare date is
+    midnight UTC, or with ``end_of_day`` its last second — so ``until="2025-01-01"`` includes
+    that day. A date-time without a zone is UTC."""
+    if isinstance(value, (int, float)):
+        return int(value)
+    text = value.strip()
+    if re.fullmatch(r"-?\d+(\.\d+)?", text):
+        return int(float(text))
+    try:
+        day = date.fromisoformat(text)
+    except ValueError:
+        pass
+    else:
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
+        return int((start + timedelta(days=1, seconds=-1) if end_of_day else start).timestamp())
+    try:
+        moment = datetime.fromisoformat(text)
+    except ValueError:
+        raise ValueError(
+            f"invalid time {value!r}: use Unix seconds or an ISO date or date-time, "
+            "e.g. 2025-01-01 or 2025-01-01T15:00:00Z"
+        ) from None
+    return int((moment if moment.tzinfo else moment.replace(tzinfo=UTC)).timestamp())
 
 
 def _compile_filter(
@@ -52,12 +81,19 @@ def search_tool(
     semantic_ratio: float = 0.5,
     source: str | None = None,
     item_kind: str | None = None,
-    since: int | None = None,
-    until: int | None = None,
+    since: TimeArg | None = None,
+    until: TimeArg | None = None,
     filters: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Hybrid search; returns artifacts grouped by parent, each with ref/path/ts/score/snippet."""
-    combined = _compile_filter(source, item_kind, since, until, filters)
+    """Hybrid search; returns artifacts grouped by parent, each with ref/path/ts/score/snippet.
+    ``since``/``until`` take Unix seconds or an ISO date or date-time (see ``to_epoch``)."""
+    combined = _compile_filter(
+        source,
+        item_kind,
+        None if since is None else to_epoch(since),
+        None if until is None else to_epoch(until, end_of_day=True),
+        filters,
+    )
     try:
         results: list[dict[str, Any]] = sink.search(
             query, semantic_ratio=semantic_ratio, filters=combined, limit=limit
@@ -166,10 +202,22 @@ def build_mcp(sink: Any, config: FundusConfig) -> Any:
             ),
         ] = None,
         since: Annotated[
-            int | None, Field(description="Only items at/after this Unix epoch time (seconds).")
+            int | str | None,
+            Field(
+                description=(
+                    "Only items at/after this time: Unix seconds or an ISO date or date-time "
+                    "(2025-01-01 means midnight UTC)."
+                )
+            ),
         ] = None,
         until: Annotated[
-            int | None, Field(description="Only items at/before this Unix epoch time (seconds).")
+            int | str | None,
+            Field(
+                description=(
+                    "Only items at/before this time: Unix seconds or an ISO date or date-time "
+                    "(a bare date includes that whole day)."
+                )
+            ),
         ] = None,
         filters: Annotated[
             str | None,

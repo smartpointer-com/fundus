@@ -20,7 +20,8 @@ Start with `search(query, limit=5)`: one call usually answers.
   once when you need this filter.
 - `item_kind`: `email`, `chat_window`, `file`, `note` (a meeting's summary
   and the user's own notes) or `transcript` (what was said).
-- `since` / `until`: Unix epoch seconds, as integers.
+- `since` / `until`: Unix seconds or an ISO date (`2025-01-01`); a bare
+  `until` date includes that day.
 - `semantic_ratio`: leave the default. Pass 0 only when the query is just a
   name, exact term or ID (one or two words). Never raise it: a higher value
   ranks exact-word matches lower.

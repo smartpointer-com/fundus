@@ -66,6 +66,25 @@ def test_search_tool_rewrites_bad_filter_into_guidance():
         search_tool(BadSink(), "q", filters="source:mail")
 
 
+def test_search_tool_takes_iso_dates_for_since_and_until():
+    from datetime import UTC, datetime
+
+    sink = FakeSink()
+    search_tool(sink, "q", since="2025-01-01", until="2025-01-01")
+    day = int(datetime(2025, 1, 1, tzinfo=UTC).timestamp())
+    # a bare `until` date includes that whole day
+    assert sink.called_with["filters"] == f"ts >= {day} AND ts <= {day + 86399}"
+    search_tool(sink, "q", since="2025-01-01T15:00:00Z", until="1800000000")
+    assert sink.called_with["filters"] == f"ts >= {day + 15 * 3600} AND ts <= 1800000000"
+    search_tool(sink, "q", since="2025-01-01T16:00:00+01:00")  # an offset is honoured
+    assert sink.called_with["filters"] == f"ts >= {day + 15 * 3600}"
+
+
+def test_search_tool_rejects_unreadable_times_with_guidance():
+    with pytest.raises(ValueError, match="ISO date"):
+        search_tool(FakeSink(), "q", since="last week")
+
+
 def test_sources_tool_merges_config_and_counts():
     sink = FakeSink(counts={"docs": 42})
     cfg = _config(docs=("files", {"roots": ["/corpus"]}), mail=("notmuch", {"db": "/maildir"}))
